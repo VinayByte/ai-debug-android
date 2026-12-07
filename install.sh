@@ -119,6 +119,13 @@ else
     cat << 'EOF' > stub.sh
 #!/usr/bin/env bash
 USER_HOME="${HOME:-$(eval echo ~)}"
+case "$(uname -s 2>/dev/null || echo "")" in
+    MINGW*|MSYS*|CYGWIN*)
+        if command -v cygpath >/dev/null 2>&1; then
+            USER_HOME="$(cygpath -w "$USER_HOME")"
+        fi
+        ;;
+esac
 exec java --enable-native-access=ALL-UNNAMED -Duser.home="$USER_HOME" -jar "$0" "$@"
 EOF
 

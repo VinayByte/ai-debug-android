@@ -1,0 +1,74 @@
+name: Release Debug-Android CLI
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Make scripts executable
+        run: chmod +x gradlew install.sh scripts/read_changelog.sh scripts/test_install.sh
+
+      - name: Run Detekt, tests, and build CLI Fat JAR
+        run: ./gradlew detekt test :cli:jar --no-daemon --console=plain
+
+      - name: Package standalone debug-android binary
+        run: |
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          JAR_FILE="cli/build/libs/debug-android-${VERSION}.jar"
+          if [ ! -f "$JAR_FILE" ]; then
+            echo "Expected JAR not found: $JAR_FILE (check version.txt vs tag $TAG)"
+            exit 1
+          fi
+          cat << 'EOF' > stub.sh
+          #!/usr/bin/env bash
+          USER_HOME="${HOME:-$(eval echo ~)}"
+          case "$(uname -s 2>/dev/null || echo "")" in
+              MINGW*|MSYS*|CYGWIN*)
+                  if command -v cygpath >/dev/null 2>&1; then
+                      USER_HOME="$(cygpath -w "$USER_HOME")"
+                  fi
+                  ;;
+          esac
+          exec java --enable-native-access=ALL-UNNAMED -Duser.home="$USER_HOME" -jar "$0" "$@"
+          EOF
+          cat stub.sh "$JAR_FILE" > debug-android
+          chmod +x debug-android
+          ./debug-android --version
+
+      - name: Run install.sh integration tests
+        run: ./scripts/test_install.sh
+
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          ./scripts/read_changelog.sh "${GITHUB_REF_NAME}" > release_notes.md || true
+          if [ ! -s release_notes.md ]; then
+            echo "Release ${GITHUB_REF_NAME}" > release_notes.md
+          fi
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" debug-android \
+            --title "Debug-Android ${GITHUB_REF_NAME}" \
+            --notes-file release_notes.md
