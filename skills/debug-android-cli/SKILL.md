@@ -157,7 +157,7 @@ If you hit unexpected Debug-Android behavior (a crash, a wrong/malformed result,
 3. **Only if the user explicitly says yes**, proceed to fetch the full reporting workflow (sanitizing details, exact report format, mandatory user confirmation, filing via `gh`):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/VinayByte/debug-android/main/skills/debug-android-cli/references/reporting-feedback.md
+curl -fsSL https://raw.githubusercontent.com/VinayByte/ai-debug-android/main/skills/debug-android-cli/references/reporting-feedback.md
 ```
 Then follow it exactly.
 

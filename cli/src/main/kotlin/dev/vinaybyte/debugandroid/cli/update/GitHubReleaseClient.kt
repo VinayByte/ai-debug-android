@@ -46,7 +46,7 @@ class GitHubReleaseClient(
 
     companion object {
         private const val REPO_OWNER = "VinayByte"
-        private const val REPO_NAME = "debug-android"
+        private const val REPO_NAME = "ai-debug-android"
         private const val LATEST_RELEASE_API = "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/releases/latest"
         private const val HTTP_OK = 200
         private const val TIMEOUT_SECONDS = 10L

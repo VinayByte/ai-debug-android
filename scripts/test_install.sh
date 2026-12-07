@@ -12,6 +12,7 @@
 # 6. Symlinked dotfiles (GNU Stow / Chezmoi) are preserved without breaking links.
 # 7. Already-configured PATH (runtime or file) is gracefully handled.
 # 8. Unknown / unsupported shells fall back to manual instructions gracefully.
+# 9. Installed AI agents are auto-detected and symlinked to the master skill.
 # ==============================================================================
 
 set -euo pipefail
@@ -307,6 +308,90 @@ test_unsupported_shell_fallback() {
 }
 
 # ------------------------------------------------------------------------------
+# Test 7: AI Agent Auto-Detection & Skill Symlinking
+# ------------------------------------------------------------------------------
+test_agent_skill_symlinks() {
+    log_info "Running Test: AI agent auto-detection and skill symlinking"
+    local test_home
+    test_home="$(setup_test_env)"
+
+    local expected_master="${test_home}/.debug-android/skills/debug-android-cli"
+
+    # Simulate installed agent config directories (excluding Gemini CLI to check no false positive)
+    mkdir -p "${test_home}/.claude" \
+             "${test_home}/.codex" \
+             "${test_home}/.gemini/config" \
+             "${test_home}/.cursor" \
+             "${test_home}/.codeium/windsurf" \
+             "${test_home}/.config/opencode" \
+             "${test_home}/.copilot" \
+             "${test_home}/.agents"
+
+    # Pre-create a non-symlink directory for Cursor to ensure existing user files are not overwritten
+    mkdir -p "${test_home}/.cursor/skills/debug-android-cli"
+    echo "custom" > "${test_home}/.cursor/skills/debug-android-cli/SKILL.md"
+
+    # Pre-create a stale symlink for Codex to ensure it gets updated to expected_master
+    mkdir -p "${test_home}/.codex/skills" "${test_home}/stale-target"
+    ln -s "${test_home}/stale-target" "${test_home}/.codex/skills/debug-android-cli"
+
+    local output
+    output="$(HOME="$test_home" SHELL="/bin/bash" PATH="$BASE_TEST_PATH" "${REPO_ROOT}/install.sh" --local 2>&1)"
+
+    verify_installation_invariants "$test_home"
+
+    local agent_links=(
+        "${test_home}/.claude/skills/debug-android-cli"
+        "${test_home}/.codex/skills/debug-android-cli"
+        "${test_home}/.gemini/config/skills/debug-android-cli"
+        "${test_home}/.codeium/windsurf/skills/debug-android-cli"
+        "${test_home}/.config/opencode/skills/debug-android-cli"
+        "${test_home}/.copilot/skills/debug-android-cli"
+        "${test_home}/.agents/skills/debug-android-cli"
+    )
+
+    for link_path in "${agent_links[@]}"; do
+        if [ -L "$link_path" ] && [ "$(readlink "$link_path")" = "$expected_master" ] && [ -f "${link_path}/SKILL.md" ]; then
+            log_success "Symlinked skill verified: ${link_path} -> ${expected_master}"
+        else
+            log_fail "Missing or incorrect symlink at ${link_path}"
+        fi
+    done
+
+    # Ensure Antigravity ~/.gemini/config did NOT falsely trigger Gemini CLI (~/.gemini/skills)
+    if [ ! -e "${test_home}/.gemini/skills/debug-android-cli" ] && ! command -v gemini >/dev/null 2>&1; then
+        log_success "Did not falsely link Gemini CLI when only ~/.gemini/config exists"
+    elif command -v gemini >/dev/null 2>&1; then
+        log_success "Gemini CLI binary in PATH was detected and linked as expected"
+    else
+        log_fail "Falsely created Gemini CLI symlink without settings.json or gemini binary"
+    fi
+
+    # Ensure existing non-symlink directory was preserved
+    if [ ! -L "${test_home}/.cursor/skills/debug-android-cli" ] && grep -q "custom" "${test_home}/.cursor/skills/debug-android-cli/SKILL.md"; then
+        log_success "Preserved existing non-symlink skill directory at ~/.cursor/skills/debug-android-cli"
+    else
+        log_fail "Overwrote existing non-symlink directory at ~/.cursor/skills/debug-android-cli"
+    fi
+
+    if [[ "$output" == *"Skipped Cursor"* ]]; then
+        log_success "Printed warning when skipping existing non-symlink directory"
+    else
+        log_fail "Did not print warning for skipped non-symlink directory"
+    fi
+
+    # Re-run for idempotency
+    HOME="$test_home" SHELL="/bin/bash" PATH="$BASE_TEST_PATH" "${REPO_ROOT}/install.sh" --local >/dev/null
+    if [ -L "${test_home}/.claude/skills/debug-android-cli" ] && [ "$(readlink "${test_home}/.claude/skills/debug-android-cli")" = "$expected_master" ]; then
+        log_success "Re-running install.sh preserved agent skill symlink idempotently"
+    else
+        log_fail "Re-running install.sh broke agent skill symlink"
+    fi
+
+    teardown_test_env "$test_home"
+}
+
+# ------------------------------------------------------------------------------
 # Main Test Runner
 # ------------------------------------------------------------------------------
 main() {
@@ -329,6 +414,7 @@ main() {
     test_symlinked_dotfiles
     test_preconfigured_shell_config
     test_unsupported_shell_fallback
+    test_agent_skill_symlinks
 
     echo ""
     echo "=============================================================================="

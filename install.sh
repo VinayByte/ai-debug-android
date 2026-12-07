@@ -25,10 +25,14 @@ set -e
 
 # Repository configuration
 REPO_OWNER="VinayByte"
-REPO_NAME="debug-android"
+REPO_NAME="ai-debug-android"
 BINARY_NAME="debug-android"
 INSTALL_DIR="${HOME}/.local/bin"
 RELEASE_URL="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/latest/download/${BINARY_NAME}"
+
+SKILL_NAME="debug-android-cli"
+MASTER_SKILL_DIR="${HOME}/.debug-android/skills/${SKILL_NAME}"
+LINKED_AGENTS=""
 
 # Parse explicit command-line flags
 FORCE_MODE=""
@@ -133,11 +137,221 @@ echo "🚀 Installing '${BINARY_NAME}' into ${INSTALL_DIR}..."
 mv "$BINARY_NAME" "${INSTALL_DIR}/${BINARY_NAME}"
 
 # ==============================================================================
+# Helper Functions: Platform Detection & AI Agent Skill Symlinking
+# ==============================================================================
+
+is_windows() {
+    case "$(uname -s 2>/dev/null || echo "")" in
+        MINGW*|MSYS*|CYGWIN*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+to_native_path() {
+    local path="$1"
+    if is_windows && command -v cygpath >/dev/null 2>&1; then
+        cygpath -w "$path"
+    else
+        printf '%s' "$path"
+    fi
+}
+
+to_posix_path() {
+    local path="$1"
+    if is_windows && command -v cygpath >/dev/null 2>&1; then
+        cygpath -u "$path"
+    else
+        printf '%s' "$path"
+    fi
+}
+
+create_dir_link() {
+    local target_dir="$1"
+    local link_path="$2"
+
+    if is_windows; then
+        if MSYS="winsymlinks:nativestrict" ln -s "$target_dir" "$link_path" 2>/dev/null; then
+            return 0
+        fi
+        local win_target win_link
+        win_target="$(to_native_path "$target_dir")"
+        win_link="$(to_native_path "$link_path")"
+        cmd //c mklink /J "$win_link" "$win_target" >/dev/null 2>&1
+    else
+        ln -s "$target_dir" "$link_path"
+    fi
+}
+
+remove_dir_link() {
+    local link_path="$1"
+    if is_windows; then
+        rmdir "$link_path" 2>/dev/null || rm -f "$link_path" 2>/dev/null || true
+    else
+        rm -f "$link_path"
+    fi
+}
+
+symlink_agent_skill() {
+    local agent_name="$1"
+    local agent_skills_dir="$2"
+    local master_skill_dir="$3"
+    local skill_name="$4"
+    local target_link="${agent_skills_dir}/${skill_name}"
+
+    mkdir -p "$agent_skills_dir"
+
+    if [ -L "$target_link" ]; then
+        local current_target
+        current_target="$(readlink "$target_link" 2>/dev/null || true)"
+        if [ -n "$current_target" ] && [ "$(to_posix_path "$current_target")" = "$(to_posix_path "$master_skill_dir")" ]; then
+            echo "✅ ${agent_name} skill already linked: ${target_link}"
+        else
+            remove_dir_link "$target_link"
+            if create_dir_link "$master_skill_dir" "$target_link"; then
+                echo "✅ Updated ${agent_name} skill symlink: ${target_link} -> ${master_skill_dir}"
+            else
+                echo "⚠️  Failed to update ${agent_name} skill symlink at ${target_link}"
+                return 1
+            fi
+        fi
+    elif [ -e "$target_link" ]; then
+        echo "⚠️  Skipped ${agent_name}: ${target_link} already exists and is not a symlink."
+        return 1
+    else
+        if create_dir_link "$master_skill_dir" "$target_link"; then
+            echo "✅ Linked ${agent_name} skill: ${target_link} -> ${master_skill_dir}"
+        else
+            echo "⚠️  Failed to link ${agent_name} skill at ${target_link}"
+            return 1
+        fi
+    fi
+
+    if [ -z "$LINKED_AGENTS" ]; then
+        LINKED_AGENTS="$agent_name"
+    else
+        LINKED_AGENTS="${LINKED_AGENTS}, ${agent_name}"
+    fi
+    return 0
+}
+
+configure_agent_skills() {
+    local master_skill_dir="$1"
+    local skill_name="$2"
+
+    if [ ! -f "${master_skill_dir}/SKILL.md" ]; then
+        echo "⚠️  Master skill file not found at ${master_skill_dir}/SKILL.md; skipping agent skill symlinks."
+        return 0
+    fi
+
+    local appdata_dir=""
+    local localappdata_dir=""
+    if is_windows; then
+        [ -n "${APPDATA:-}" ] && appdata_dir="$(to_posix_path "$APPDATA" 2>/dev/null || true)"
+        [ -n "${LOCALAPPDATA:-}" ] && localappdata_dir="$(to_posix_path "$LOCALAPPDATA" 2>/dev/null || true)"
+    fi
+
+    local detected_count=0
+
+    # Claude Code (macOS, Windows, Linux)
+    if [ -d "${HOME}/.claude" ] || [ -f "${HOME}/.claude.json" ] \
+        || command -v claude >/dev/null 2>&1 \
+        || [ -x "${HOME}/.local/bin/claude" ] || [ -x "${HOME}/.local/bin/claude.exe" ]; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Claude Code" "${HOME}/.claude/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # OpenAI Codex (macOS, Windows, Linux)
+    if [ -d "${HOME}/.codex" ] || command -v codex >/dev/null 2>&1 \
+        || [ -d "/Applications/Codex.app" ] || [ -d "${HOME}/Applications/Codex.app" ] \
+        || [ -d "${HOME}/Library/Application Support/Codex" ] \
+        || { [ -n "$appdata_dir" ] && [ -d "${appdata_dir}/Codex" ]; } \
+        || { [ -n "$localappdata_dir" ] && [ -d "${localappdata_dir}/Programs/Codex" ]; }; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Codex" "${HOME}/.codex/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # Antigravity (macOS, Windows, Linux: ~/.gemini/config/skills + legacy ~/.gemini/antigravity/skills)
+    if [ -d "${HOME}/.gemini/config" ] || [ -d "${HOME}/.gemini/antigravity" ] \
+        || command -v agy >/dev/null 2>&1 \
+        || [ -d "/Applications/Antigravity.app" ] || [ -d "${HOME}/Applications/Antigravity.app" ] \
+        || [ -d "${HOME}/Library/Application Support/Antigravity" ] \
+        || { [ -n "$appdata_dir" ] && [ -d "${appdata_dir}/Antigravity" ]; } \
+        || { [ -n "$localappdata_dir" ] && [ -d "${localappdata_dir}/Programs/Antigravity" ]; }; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Antigravity" "${HOME}/.gemini/config/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+    if [ -d "${HOME}/.gemini/antigravity/skills" ]; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Antigravity (legacy)" "${HOME}/.gemini/antigravity/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # Gemini CLI (avoid false positive from ~/.gemini created by Antigravity alone)
+    if [ -f "${HOME}/.gemini/settings.json" ] || [ -d "${HOME}/.gemini/skills" ] \
+        || command -v gemini >/dev/null 2>&1; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Gemini CLI" "${HOME}/.gemini/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # Cursor (macOS, Windows, Linux)
+    if [ -d "${HOME}/.cursor" ] || command -v cursor >/dev/null 2>&1 \
+        || [ -d "/Applications/Cursor.app" ] || [ -d "${HOME}/Applications/Cursor.app" ] \
+        || [ -d "${HOME}/Library/Application Support/Cursor" ] \
+        || { [ -n "$appdata_dir" ] && [ -d "${appdata_dir}/Cursor" ]; } \
+        || { [ -n "$localappdata_dir" ] && [ -d "${localappdata_dir}/Programs/cursor" ]; }; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Cursor" "${HOME}/.cursor/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # Windsurf (macOS, Windows, Linux)
+    if [ -d "${HOME}/.codeium/windsurf" ] || command -v windsurf >/dev/null 2>&1 \
+        || [ -d "/Applications/Windsurf.app" ] || [ -d "${HOME}/Applications/Windsurf.app" ] \
+        || [ -d "${HOME}/Library/Application Support/Windsurf" ] \
+        || { [ -n "$appdata_dir" ] && [ -d "${appdata_dir}/Windsurf" ]; } \
+        || { [ -n "$localappdata_dir" ] && [ -d "${localappdata_dir}/Programs/Windsurf" ]; }; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Windsurf" "${HOME}/.codeium/windsurf/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # OpenCode (macOS, Windows, Linux)
+    if [ -d "${HOME}/.config/opencode" ] || command -v opencode >/dev/null 2>&1 \
+        || { [ -n "$appdata_dir" ] && [ -d "${appdata_dir}/opencode" ]; }; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "OpenCode" "${HOME}/.config/opencode/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # GitHub Copilot CLI (macOS, Windows, Linux)
+    if [ -d "${HOME}/.copilot" ] || command -v copilot >/dev/null 2>&1; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "GitHub Copilot" "${HOME}/.copilot/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    # Shared cross-agent skills directory (~/.agents)
+    if [ -d "${HOME}/.agents" ]; then
+        detected_count=$((detected_count + 1))
+        symlink_agent_skill "Shared Agents (~/.agents)" "${HOME}/.agents/skills" "$master_skill_dir" "$skill_name" || true
+    fi
+
+    if [ "$detected_count" -eq 0 ]; then
+        echo "ℹ️  No installed AI coding agents detected (Claude Code, Codex, Antigravity, Gemini CLI, Cursor, Windsurf, OpenCode, GitHub Copilot)."
+        echo "   Master skill is stored at: ${master_skill_dir}"
+        echo "   To link manually later: ln -s \"${master_skill_dir}\" <agent-skills-dir>/${skill_name}"
+    fi
+}
+
+# ==============================================================================
 # Execution Step 3: Initialize State & AI Skills
 # ==============================================================================
 
 echo "🚀 Initializing Debug-Android state and extracting AI skills..."
-"${INSTALL_DIR}/${BINARY_NAME}" --help >/dev/null 2>&1 || true
+if is_windows; then
+    HOME="$(to_native_path "$HOME")" "${INSTALL_DIR}/${BINARY_NAME}" --help >/dev/null 2>&1 || true
+else
+    "${INSTALL_DIR}/${BINARY_NAME}" --help >/dev/null 2>&1 || true
+fi
+
+echo ""
+echo "🔗 Auto-detecting installed AI agents and linking skills..."
+configure_agent_skills "$MASTER_SKILL_DIR" "$SKILL_NAME"
 
 # ==============================================================================
 # Helper Functions: Shell Configuration Automation
@@ -254,7 +468,10 @@ configure_shell_path "$INSTALL_DIR"
 echo "=============================================================================="
 echo "🎉 Debug-Android installed successfully!"
 echo "   Binary Location: ${INSTALL_DIR}/${BINARY_NAME}"
-echo "   AI Skills:       ${HOME}/.debug-android/skills/debug-android-cli/SKILL.md"
+echo "   AI Skills:       ${MASTER_SKILL_DIR}/SKILL.md"
+if [ -n "$LINKED_AGENTS" ]; then
+    echo "   Linked Agents:   ${LINKED_AGENTS}"
+fi
 if path_has_dir "$INSTALL_DIR"; then
     echo "   Test it:         debug-android --help"
 else

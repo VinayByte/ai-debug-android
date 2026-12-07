@@ -38,7 +38,7 @@ debug-android <command 2>
 1. Check whether `gh` is installed and authenticated: `gh auth status`.
 2. **If available**: run
    ```bash
-   gh issue create --repo VinayByte/debug-android --title "<short descriptive title>" --body-file <path-to-drafted-report>
+   gh issue create --repo VinayByte/ai-debug-android --title "<short descriptive title>" --body-file <path-to-drafted-report>
    ```
    then share the returned issue URL with the user.
-3. **If not available/authenticated**: print the full drafted report to the user and ask them to open https://github.com/VinayByte/debug-android/issues/new and paste it in themselves. Do not attempt to install or authenticate `gh` on your own.
+3. **If not available/authenticated**: print the full drafted report to the user and ask them to open https://github.com/VinayByte/ai-debug-android/issues/new and paste it in themselves. Do not attempt to install or authenticate `gh` on your own.
