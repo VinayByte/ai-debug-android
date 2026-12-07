@@ -65,7 +65,8 @@ object DaemonServer {
             DaemonConfig.BACKLOG,
             InetAddress.getByName(DaemonConfig.HOST)
         )
-        val startResult = CliStatusResult("🤖 Debug-Android Daemon started on ${DaemonConfig.HOST}:${DaemonConfig.PORT}...")
+        val startResult =
+            CliStatusResult("🤖 Debug-Android Daemon started on ${DaemonConfig.HOST}:${DaemonConfig.PORT}...")
         println(compactJson.encodeToString(startResult))
 
         val executor = Executors.newCachedThreadPool()

@@ -1677,7 +1677,8 @@ class JdiSessionTest {
             }
         }
 
-        val pollResults = java.util.concurrent.ConcurrentLinkedQueue<dev.vinaybyte.debugandroid.models.EventPollResult>()
+        val pollResults =
+            java.util.concurrent.ConcurrentLinkedQueue<dev.vinaybyte.debugandroid.models.EventPollResult>()
         val pollTask = Runnable {
             for (i in 0 until 50) {
                 val res = testSession.pollEvents("0")

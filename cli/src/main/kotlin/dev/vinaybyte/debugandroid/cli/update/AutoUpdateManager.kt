@@ -83,7 +83,8 @@ class AutoUpdateManager(
                 latestVersion = cleanLatestTag,
                 updateAvailable = true,
                 updated = false,
-                message = "New stable Debug-Android version available: v$cleanLatestTag. Run 'debug-android update' to upgrade."
+                message = "New stable Debug-Android version available: v$cleanLatestTag. " +
+                    "Run 'debug-android update' to upgrade."
             )
         }
 
