@@ -30,6 +30,9 @@ jobs:
       - name: Run Detekt, tests, and build CLI Fat JAR
         run: ./gradlew detekt test :cli:jar --no-daemon --console=plain
 
+      - name: Run install.sh integration tests
+        run: ./scripts/test_install.sh
+
       - name: Package standalone debug-android binary
         run: |
           TAG="${GITHUB_REF_NAME}"
@@ -52,11 +55,9 @@ jobs:
           exec java --enable-native-access=ALL-UNNAMED -Duser.home="$USER_HOME" -jar "$0" "$@"
           EOF
           cat stub.sh "$JAR_FILE" > debug-android
+          rm -f stub.sh
           chmod +x debug-android
           ./debug-android --version
-
-      - name: Run install.sh integration tests
-        run: ./scripts/test_install.sh
 
       - name: Extract release notes from CHANGELOG.md
         run: |
@@ -70,5 +71,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "${GITHUB_REF_NAME}" debug-android \
+            --repo "${{ github.repository }}" \
             --title "Debug-Android ${GITHUB_REF_NAME}" \
             --notes-file release_notes.md
